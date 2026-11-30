@@ -1,64 +1,84 @@
 # payhook
 
-**Webhook engine for Stripe / Crypto / TON / USDT.**
+A small Rust library for authenticating inbound webhooks and scheduling in-memory retries.
 
-HMAC verification · Replay protection · Guaranteed retries · Pure Rust · HMAC-SHA256
+## What it provides
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+- HMAC-SHA256 verification using the audited `hmac` and `sha2` crates.
+- Timestamp freshness checks with a configurable-in-code 300-second acceptance window and 60-second future-clock allowance.
+- Per-verifier nonce replay rejection.
+- An in-memory retry queue with exponential delay and a caller-controlled attempt count.
 
----
+## Security and delivery boundaries
 
-## The problem
+This crate verifies a custom signed message format:
 
-When servers crash or webhooks are retried:
+```text
+<unix_timestamp>.<nonce>.<raw_payload>
+```
 
-- Payments are lost
-- Payments are applied twice
-- Replay attacks succeed
-- No reliable retry queue
+The signature is lowercase or uppercase hexadecimal encoding of the 32-byte HMAC-SHA256 output. It is **not** Stripe's `Stripe-Signature` header format or a drop-in implementation of any payment provider's webhook protocol.
 
-## Features
+Replay state and retry items live only in process memory. They are lost on restart and are not shared between processes. The retry queue does not provide durable delivery, exactly-once processing, idempotency storage, dead-letter persistence, network transport, or audit logging. Applications needing those guarantees must provide durable storage and idempotent handlers.
 
-| Feature | Description |
-|---------|-------------|
-| Strict HMAC | HMAC-SHA256 with timestamp/nonce binding |
-| Replay protection | Timestamp + nonce window |
-| Idempotency keys | Process exactly once |
-| Retry queue | Exponential backoff |
-| Dead-letter | After max attempts |
-| Full audit | Every decision logged |
-| Dependencies | `hmac` + `sha2` (audited crates) |
+Use a unique secret per integration, keep it outside source control, compare signatures only through the HMAC verification API, and avoid logging secrets or full sensitive payloads.
 
-## Quick start
+## Install
 
 ```toml
 [dependencies]
 payhook = { git = "https://github.com/vantacorehq/payhook" }
 ```
 
+## Verify a webhook
+
 ```rust
-use payhook::{Verifier, Webhook};
+use payhook::{sign, Verifier, Webhook};
 
-fn main() {
-    let verifier = Verifier::new(b"whsec_live_...");
+let secret = std::env::var("WEBHOOK_SECRET")?.into_bytes();
+let payload = br#"{ "event": "payment.succeeded" }"#;
+let timestamp = 1_732_000_000_u64;
+let nonce = "delivery-unique-id";
 
-    let webhook = Webhook {
-        payload: b"{...}",
-        signature: "t=...,v1=...".into(),
-        timestamp: 1732000000,
-        nonce: Some("n-123".into()),
-    };
+// Your sender computes this signature with the same canonical message format.
+let signature = sign(&secret, payload, timestamp, nonce);
+let webhook = Webhook {
+    payload,
+    signature: &signature,
+    timestamp,
+    nonce,
+};
 
-    match verifier.verify(&webhook) {
-        Ok(()) => {
-            // process once (idempotent)
-        }
-        Err(e) => {
-            // reject / enqueue for retry
-            eprintln!("{:?}", e);
-        }
-    }
+let mut verifier = Verifier::new(&secret);
+verifier.verify(&webhook)?;
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+In production, the sender should generate the signature. The public `sign` helper is useful for trusted integrations and tests; do not treat possession of an incoming signature as proof until `verify` succeeds.
+
+## In-memory retry queue
+
+```rust
+use payhook::RetryQueue;
+
+let mut retries = RetryQueue::new(5);
+retries.enqueue(b"delivery-1".to_vec());
+
+if let Some(payload) = retries.pop_due() {
+    // Attempt delivery. On failure, pass the incremented attempt count back:
+    retries.requeue_failed(payload, 0);
 }
+```
+
+The queue is intentionally process-local and best-effort. Persist retry state externally if losing queued work during a restart is unacceptable. `requeue_failed(payload, attempts)` drops the item once `attempts >= max_attempts`; otherwise it schedules exponential delays capped at 1024 seconds.
+
+## Validation
+
+```sh
+cargo fmt --all -- --check
+cargo check --all-targets
+cargo clippy --all-targets -- -D warnings
+cargo test --all-targets
 ```
 
 ## License

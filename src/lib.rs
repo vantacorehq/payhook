@@ -93,7 +93,6 @@ pub struct RetryQueue {
 
 struct RetryItem {
     payload: Vec<u8>,
-    attempts: u32,
     next_at: u64,
 }
 
@@ -108,7 +107,6 @@ impl RetryQueue {
     pub fn enqueue(&mut self, payload: Vec<u8>) {
         self.items.push_back(RetryItem {
             payload,
-            attempts: 0,
             next_at: now_secs(),
         });
     }
@@ -127,7 +125,6 @@ impl RetryQueue {
         let delay = 1u64 << attempts.min(10);
         self.items.push_back(RetryItem {
             payload,
-            attempts: attempts + 1,
             next_at: now_secs().saturating_add(delay),
         });
     }

@@ -5,7 +5,9 @@ edition = "2021"
 description = "Webhook engine for Stripe / Crypto / TON / USDT. HMAC verification, replay protection, guaranteed retries. Pure Rust."
 license = "MIT"
 repository = "https://github.com/vantacorehq/payhook"
-keywords = ["webhook", "stripe", "payments", "hmac", "idempotency", "zero-dependency"]
+keywords = ["webhook", "stripe", "payments", "hmac", "idempotency"]
 categories = ["web-programming", "network-programming"]
 
 [dependencies]
+hmac = "0.12"
+sha2 = "0.10"

@@ -179,7 +179,11 @@ fn decode_hex(input: &str) -> Option<Vec<u8>> {
     }
     let bytes = input.as_bytes();
     let mut output = Vec::with_capacity(32);
-    for pair in bytes.chunks_exact(2) {
+    let (pairs, remainder) = bytes.as_chunks::<2>();
+    if !remainder.is_empty() {
+        return None;
+    }
+    for pair in pairs {
         let high = (pair[0] as char).to_digit(16)?;
         let low = (pair[1] as char).to_digit(16)?;
         output.push(((high << 4) | low) as u8);

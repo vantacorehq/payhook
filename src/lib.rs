@@ -278,5 +278,4 @@ mod tests {
         };
         assert_eq!(verifier.verify(&webhook), Err(VerifyError::EmptySecret));
     }
-
 }

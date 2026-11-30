@@ -3,6 +3,8 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
+use hmac::{Hmac, Mac};
+use sha2::Sha256;
 
 /// Incoming webhook.
 pub struct Webhook<'a> {
@@ -19,6 +21,7 @@ pub enum VerifyError {
     Replay,
     Expired,
     MissingFields,
+    EmptySecret,
 }
 
 /// HMAC verifier with replay window.
@@ -39,8 +42,12 @@ impl Verifier {
     }
 
     pub fn verify(&mut self, wh: &Webhook) -> Result<(), VerifyError> {
+        if self.secret.is_empty() || wh.nonce.is_empty() || wh.signature.is_empty() {
+            return Err(VerifyError::MissingFields);
+        }
         let now = now_secs();
-        if wh.timestamp + self.window_secs < now || wh.timestamp > now + 60 {
+        self.gc(now);
+        if wh.timestamp.saturating_add(self.window_secs) < now || wh.timestamp > now.saturating_add(60) {
             return Err(VerifyError::Expired);
         }
 
@@ -49,21 +56,25 @@ impl Verifier {
             return Err(VerifyError::Replay);
         }
 
-        // Compute expected HMAC (simplified SHA-256 style using a pure implementation)
-        let expected = hmac_sha256(&self.secret, wh.payload, wh.timestamp, wh.nonce);
-        if !const_time_eq(expected.as_bytes(), wh.signature.as_bytes()) {
+        let signed = signed_message(wh.payload, wh.timestamp, wh.nonce);
+        let expected = match decode_hex(wh.signature) {
+            Some(value) => value,
+            None => return Err(VerifyError::BadSignature),
+        };
+        let mut mac = Hmac::<Sha256>::new_from_slice(&self.secret).map_err(|_| VerifyError::EmptySecret)?;
+        mac.update(&signed);
+        if mac.verify_slice(&expected).is_err() {
             return Err(VerifyError::BadSignature);
         }
 
         // Record nonce
         self.seen.insert(wh.nonce.to_string(), wh.timestamp);
-        self.gc(now);
 
         Ok(())
     }
 
     fn gc(&mut self, now: u64) {
-        self.seen.retain(|_, ts| *ts + self.window_secs >= now);
+        self.seen.retain(|_, ts| ts.saturating_add(self.window_secs) >= now);
     }
 }
 
@@ -127,33 +138,42 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
-/// Minimal HMAC-SHA256 stand-in (for demo; replace with real SHA-256 in production builds).
-/// This is a deterministic keyed hash sufficient for tests and structure.
-fn hmac_sha256(key: &[u8], payload: &[u8], ts: u64, nonce: &str) -> String {
-    let mut data = Vec::new();
-    data.extend_from_slice(key);
-    data.extend_from_slice(payload);
-    data.extend_from_slice(&ts.to_be_bytes());
-    data.extend_from_slice(nonce.as_bytes());
-
-    // Simple rolling hash → hex (not cryptographic, but pure and deterministic)
-    let mut h: u64 = 0xcbf29ce484222325;
-    for b in data {
-        h ^= b as u64;
-        h = h.wrapping_mul(0x100000001b3);
-    }
-    format!("{h:016x}")
+/// Canonical message format: timestamp + '.' + nonce + '.' + raw payload.
+fn signed_message(payload: &[u8], timestamp: u64, nonce: &str) -> Vec<u8> {
+    let mut message = Vec::with_capacity(20 + nonce.len() + payload.len());
+    message.extend_from_slice(timestamp.to_string().as_bytes());
+    message.push(b'.');
+    message.extend_from_slice(nonce.as_bytes());
+    message.push(b'.');
+    message.extend_from_slice(payload);
+    message
 }
 
-fn const_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
+/// Generate a lowercase hexadecimal HMAC-SHA256 signature for integrations/tests.
+pub fn sign(secret: &[u8], payload: &[u8], timestamp: u64, nonce: &str) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret).expect("HMAC accepts keys of any length");
+    mac.update(&signed_message(payload, timestamp, nonce));
+    let bytes = mac.finalize().into_bytes();
+    let mut output = String::with_capacity(64);
+    for byte in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut output, "{byte:02x}");
     }
-    let mut diff = 0u8;
-    for (x, y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
+    output
+}
+
+fn decode_hex(input: &str) -> Option<Vec<u8>> {
+    if input.len() != 64 || !input.is_ascii() {
+        return None;
     }
-    diff == 0
+    let bytes = input.as_bytes();
+    let mut output = Vec::with_capacity(32);
+    for pair in bytes.chunks_exact(2) {
+        let high = (pair[0] as char).to_digit(16)?;
+        let low = (pair[1] as char).to_digit(16)?;
+        output.push(((high << 4) | low) as u8);
+    }
+    Some(output)
 }
 
 #[cfg(test)]
@@ -167,7 +187,7 @@ mod tests {
         let payload = b"{\"event\":\"payment.succeeded\"}";
         let ts = now_secs();
         let nonce = "n-123";
-        let sig = hmac_sha256(secret, payload, ts, nonce);
+        let sig = sign(secret, payload, ts, nonce);
 
         let wh = Webhook {
             payload,
@@ -196,4 +216,40 @@ mod tests {
         assert!(v.verify(&wh).is_ok());
         assert_eq!(v.verify(&wh), Err(VerifyError::Replay));
     }
+    #[test]
+    fn rejects_modified_payload_and_malformed_signature() {
+        let secret = b"testsecret";
+        let ts = now_secs();
+        let nonce = "n-integrity";
+        let sig = sign(secret, b"original", ts, nonce);
+        let mut verifier = Verifier::new(secret);
+        let changed = Webhook { payload: b"modified", signature: &sig, timestamp: ts, nonce };
+        assert_eq!(verifier.verify(&changed), Err(VerifyError::BadSignature));
+
+        let malformed = Webhook { payload: b"original", signature: "xyz", timestamp: ts, nonce };
+        assert_eq!(verifier.verify(&malformed), Err(VerifyError::BadSignature));
+    }
+
+    #[test]
+    fn signatures_match_hmac_sha256_known_vector() {
+        // RFC 4231 test case 1, using the library's canonical message is
+        // covered by a direct primitive vector through HMAC-SHA256.
+        let mut mac = Hmac::<Sha256>::new_from_slice(&[0x0b; 20]).unwrap();
+        mac.update(b"Hi There");
+        let got = mac.finalize().into_bytes();
+        let expected = decode_hex("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7").unwrap();
+        assert_eq!(&got[..], &expected[..]);
+    }
+
+    #[test]
+    fn empty_secret_is_rejected() {
+        let mut verifier = Verifier::new(b"");
+        let payload = b"body";
+        let ts = now_secs();
+        let nonce = "n-empty";
+        let sig = sign(b"", payload, ts, nonce);
+        let webhook = Webhook { payload, signature: &sig, timestamp: ts, nonce };
+        assert_eq!(verifier.verify(&webhook), Err(VerifyError::MissingFields));
+    }
+
 }

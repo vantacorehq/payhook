@@ -42,7 +42,10 @@ impl Verifier {
     }
 
     pub fn verify(&mut self, wh: &Webhook) -> Result<(), VerifyError> {
-        if self.secret.is_empty() || wh.nonce.is_empty() || wh.signature.is_empty() {
+        if self.secret.is_empty() {
+            return Err(VerifyError::EmptySecret);
+        }
+        if wh.nonce.is_empty() || wh.signature.is_empty() {
             return Err(VerifyError::MissingFields);
         }
         let now = now_secs();
@@ -109,25 +112,29 @@ impl RetryQueue {
     /// Pop items that are due. Caller decides success/failure.
     pub fn pop_due(&mut self) -> Option<Vec<u8>> {
         let now = now_secs();
-        if let Some(front) = self.items.front() {
-            if front.next_at <= now {
-                return self.items.pop_front().map(|i| i.payload);
-            }
-        }
-        None
+        let due = self.items.iter().position(|item| item.next_at <= now)?;
+        self.items.remove(due).map(|item| item.payload)
     }
 
     pub fn requeue_failed(&mut self, payload: Vec<u8>, attempts: u32) {
         if attempts >= self.max_attempts {
-            // dead-letter (caller can log)
             return;
         }
-        let delay = 1u64 << attempts.min(10); // exponential
+        let delay = 1u64 << attempts.min(10);
         self.items.push_back(RetryItem {
             payload,
             attempts: attempts + 1,
-            next_at: now_secs() + delay,
+            next_at: now_secs().saturating_add(delay),
         });
+    }
+
+    /// Number of queued retries, including delayed items.
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
     }
 }
 
@@ -205,7 +212,7 @@ mod tests {
         let payload = b"body";
         let ts = now_secs();
         let nonce = "n-replay";
-        let sig = hmac_sha256(secret, payload, ts, nonce);
+        let sig = sign(secret, payload, ts, nonce);
 
         let wh = Webhook {
             payload,
@@ -249,7 +256,7 @@ mod tests {
         let nonce = "n-empty";
         let sig = sign(b"", payload, ts, nonce);
         let webhook = Webhook { payload, signature: &sig, timestamp: ts, nonce };
-        assert_eq!(verifier.verify(&webhook), Err(VerifyError::MissingFields));
+        assert_eq!(verifier.verify(&webhook), Err(VerifyError::EmptySecret));
     }
 
 }

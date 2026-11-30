@@ -1,10 +1,10 @@
 //! payhook — pure Rust webhook engine.
 //! HMAC verification, replay protection, retry queue. Zero dependencies.
 
-use std::collections::{HashMap, VecDeque};
-use std::time::{SystemTime, UNIX_EPOCH};
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
+use std::collections::{HashMap, VecDeque};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Incoming webhook.
 pub struct Webhook<'a> {
@@ -50,7 +50,9 @@ impl Verifier {
         }
         let now = now_secs();
         self.gc(now);
-        if wh.timestamp.saturating_add(self.window_secs) < now || wh.timestamp > now.saturating_add(60) {
+        if wh.timestamp.saturating_add(self.window_secs) < now
+            || wh.timestamp > now.saturating_add(60)
+        {
             return Err(VerifyError::Expired);
         }
 
@@ -64,7 +66,8 @@ impl Verifier {
             Some(value) => value,
             None => return Err(VerifyError::BadSignature),
         };
-        let mut mac = Hmac::<Sha256>::new_from_slice(&self.secret).map_err(|_| VerifyError::EmptySecret)?;
+        let mut mac =
+            Hmac::<Sha256>::new_from_slice(&self.secret).map_err(|_| VerifyError::EmptySecret)?;
         mac.update(&signed);
         if mac.verify_slice(&expected).is_err() {
             return Err(VerifyError::BadSignature);
@@ -77,7 +80,8 @@ impl Verifier {
     }
 
     fn gc(&mut self, now: u64) {
-        self.seen.retain(|_, ts| ts.saturating_add(self.window_secs) >= now);
+        self.seen
+            .retain(|_, ts| ts.saturating_add(self.window_secs) >= now);
     }
 }
 
@@ -230,10 +234,20 @@ mod tests {
         let nonce = "n-integrity";
         let sig = sign(secret, b"original", ts, nonce);
         let mut verifier = Verifier::new(secret);
-        let changed = Webhook { payload: b"modified", signature: &sig, timestamp: ts, nonce };
+        let changed = Webhook {
+            payload: b"modified",
+            signature: &sig,
+            timestamp: ts,
+            nonce,
+        };
         assert_eq!(verifier.verify(&changed), Err(VerifyError::BadSignature));
 
-        let malformed = Webhook { payload: b"original", signature: "xyz", timestamp: ts, nonce };
+        let malformed = Webhook {
+            payload: b"original",
+            signature: "xyz",
+            timestamp: ts,
+            nonce,
+        };
         assert_eq!(verifier.verify(&malformed), Err(VerifyError::BadSignature));
     }
 
@@ -244,7 +258,8 @@ mod tests {
         let mut mac = Hmac::<Sha256>::new_from_slice(&[0x0b; 20]).unwrap();
         mac.update(b"Hi There");
         let got = mac.finalize().into_bytes();
-        let expected = decode_hex("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7").unwrap();
+        let expected =
+            decode_hex("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7").unwrap();
         assert_eq!(&got[..], &expected[..]);
     }
 
@@ -255,7 +270,12 @@ mod tests {
         let ts = now_secs();
         let nonce = "n-empty";
         let sig = sign(b"", payload, ts, nonce);
-        let webhook = Webhook { payload, signature: &sig, timestamp: ts, nonce };
+        let webhook = Webhook {
+            payload,
+            signature: &sig,
+            timestamp: ts,
+            nonce,
+        };
         assert_eq!(verifier.verify(&webhook), Err(VerifyError::EmptySecret));
     }
 

@@ -2,7 +2,7 @@
 
 **Webhook engine for Stripe / Crypto / TON / USDT.**
 
-HMAC verification · Replay protection · Guaranteed retries · Pure Rust · Zero dependencies
+HMAC verification · Replay protection · Guaranteed retries · Pure Rust · HMAC-SHA256
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -21,13 +21,13 @@ When servers crash or webhooks are retried:
 
 | Feature | Description |
 |---------|-------------|
-| Strict HMAC | Stripe-style + custom secrets |
+| Strict HMAC | HMAC-SHA256 with timestamp/nonce binding |
 | Replay protection | Timestamp + nonce window |
 | Idempotency keys | Process exactly once |
 | Retry queue | Exponential backoff |
 | Dead-letter | After max attempts |
 | Full audit | Every decision logged |
-| Zero deps | Only `std` |
+| Dependencies | `hmac` + `sha2` (audited crates) |
 
 ## Quick start
 

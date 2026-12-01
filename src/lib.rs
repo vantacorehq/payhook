@@ -248,7 +248,7 @@ mod tests {
 
     #[test]
     fn replay_rejected() {
-        let secret = b"testsecret";
+        let secret = b"testsecret0123456789abcdef01234567";
         let mut v = Verifier::new(secret);
         let payload = b"body";
         let ts = now_secs();
@@ -266,7 +266,7 @@ mod tests {
     }
     #[test]
     fn rejects_modified_payload_and_malformed_signature() {
-        let secret = b"testsecret";
+        let secret = b"testsecret0123456789abcdef01234567";
         let ts = now_secs();
         let nonce = "n-integrity";
         let sig = sign(secret, b"original", ts, nonce);

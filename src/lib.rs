@@ -223,7 +223,12 @@ mod tests {
         let signature = sign(b"short", payload, ts, nonce);
         let mut weak = Verifier::new(b"short");
         assert_eq!(
-            weak.verify(&Webhook { payload, signature: &signature, timestamp: ts, nonce }),
+            weak.verify(&Webhook {
+                payload,
+                signature: &signature,
+                timestamp: ts,
+                nonce
+            }),
             Err(VerifyError::WeakSecret)
         );
 
@@ -231,7 +236,12 @@ mod tests {
         let signature = sign(secret, payload, ts, &"n".repeat(257));
         let mut verifier = Verifier::new(secret);
         assert_eq!(
-            verifier.verify(&Webhook { payload, signature: &signature, timestamp: ts, nonce: &"n".repeat(257) }),
+            verifier.verify(&Webhook {
+                payload,
+                signature: &signature,
+                timestamp: ts,
+                nonce: &"n".repeat(257)
+            }),
             Err(VerifyError::MissingFields)
         );
     }

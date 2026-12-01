@@ -1,5 +1,5 @@
 //! payhook — pure Rust webhook engine.
-//! HMAC verification, replay protection, retry queue. Zero dependencies.
+//! HMAC verification, replay protection, retry queue. Uses audited HMAC/SHA-256 crates.
 
 use hmac::{Hmac, Mac};
 use sha2::Sha256;

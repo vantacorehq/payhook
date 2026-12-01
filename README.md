@@ -11,13 +11,9 @@ A small Rust library for authenticating inbound webhooks and scheduling in-memor
 
 ## Security and delivery boundaries
 
-This crate verifies a custom signed message format:
+This crate verifies a custom versioned binary message: a domain-separation tag, an unsigned 64-bit big-endian timestamp, then 64-bit big-endian length-prefixed nonce and raw payload. Length-prefixing prevents nonce/payload boundary ambiguity. The HMAC-SHA256 signature is 64 hexadecimal characters. Secrets shorter than 32 bytes and nonces longer than 256 bytes are rejected.
 
-```text
-<unix_timestamp>.<nonce>.<raw_payload>
-```
-
-The signature is lowercase or uppercase hexadecimal encoding of the 32-byte HMAC-SHA256 output. It is **not** Stripe's `Stripe-Signature` header format or a drop-in implementation of any payment provider's webhook protocol.
+It is **not** Stripe's `Stripe-Signature` header format or a drop-in implementation of any payment provider's webhook protocol.
 
 Replay state and retry items live only in process memory. They are lost on restart and are not shared between processes. The retry queue does not provide durable delivery, exactly-once processing, idempotency storage, dead-letter persistence, network transport, or audit logging. Applications needing those guarantees must provide durable storage and idempotent handlers.
 

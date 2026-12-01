@@ -153,7 +153,7 @@ fn now_secs() -> u64 {
 /// Canonical message format: timestamp + '.' + nonce + '.' + raw payload.
 fn signed_message(payload: &[u8], timestamp: u64, nonce: &str) -> Vec<u8> {
     let mut message = Vec::with_capacity(40 + nonce.len() + payload.len());
-    message.extend_from_slice(b"payhook-webhook-v1\\0");
+    message.extend_from_slice(b"payhook-webhook-v1\0");
     message.extend_from_slice(&timestamp.to_be_bytes());
     message.extend_from_slice(&(nonce.len() as u64).to_be_bytes());
     message.extend_from_slice(nonce.as_bytes());

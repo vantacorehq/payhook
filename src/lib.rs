@@ -197,7 +197,6 @@ fn decode_hex(input: &str) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
 
-
     #[test]
     fn canonical_encoding_separates_nonce_from_payload() {
         let secret = b"testsecret0123456789abcdef01234567";
@@ -210,7 +209,10 @@ mod tests {
             timestamp: ts,
             nonce: "a",
         };
-        assert_eq!(verifier.verify(&substituted), Err(VerifyError::BadSignature));
+        assert_eq!(
+            verifier.verify(&substituted),
+            Err(VerifyError::BadSignature)
+        );
     }
 
     #[test]
@@ -220,12 +222,18 @@ mod tests {
         let nonce = "n";
         let signature = sign(b"short", payload, ts, nonce);
         let mut weak = Verifier::new(b"short");
-        assert_eq!(weak.verify(&Webhook { payload, signature: &signature, timestamp: ts, nonce }), Err(VerifyError::WeakSecret));
+        assert_eq!(
+            weak.verify(&Webhook { payload, signature: &signature, timestamp: ts, nonce }),
+            Err(VerifyError::WeakSecret)
+        );
 
         let secret = b"testsecret0123456789abcdef01234567";
         let signature = sign(secret, payload, ts, &"n".repeat(257));
         let mut verifier = Verifier::new(secret);
-        assert_eq!(verifier.verify(&Webhook { payload, signature: &signature, timestamp: ts, nonce: &"n".repeat(257) }), Err(VerifyError::MissingFields));
+        assert_eq!(
+            verifier.verify(&Webhook { payload, signature: &signature, timestamp: ts, nonce: &"n".repeat(257) }),
+            Err(VerifyError::MissingFields)
+        );
     }
 
     #[test]

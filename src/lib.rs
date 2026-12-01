@@ -22,6 +22,7 @@ pub enum VerifyError {
     Expired,
     MissingFields,
     EmptySecret,
+    WeakSecret,
 }
 
 /// HMAC verifier with replay window.
@@ -45,7 +46,10 @@ impl Verifier {
         if self.secret.is_empty() {
             return Err(VerifyError::EmptySecret);
         }
-        if wh.nonce.is_empty() || wh.signature.is_empty() {
+        if self.secret.len() < 32 {
+            return Err(VerifyError::WeakSecret);
+        }
+        if wh.nonce.is_empty() || wh.signature.is_empty() || wh.nonce.len() > 256 {
             return Err(VerifyError::MissingFields);
         }
         let now = now_secs();
@@ -148,11 +152,12 @@ fn now_secs() -> u64 {
 
 /// Canonical message format: timestamp + '.' + nonce + '.' + raw payload.
 fn signed_message(payload: &[u8], timestamp: u64, nonce: &str) -> Vec<u8> {
-    let mut message = Vec::with_capacity(20 + nonce.len() + payload.len());
-    message.extend_from_slice(timestamp.to_string().as_bytes());
-    message.push(b'.');
+    let mut message = Vec::with_capacity(40 + nonce.len() + payload.len());
+    message.extend_from_slice(b"payhook-webhook-v1\\0");
+    message.extend_from_slice(&timestamp.to_be_bytes());
+    message.extend_from_slice(&(nonce.len() as u64).to_be_bytes());
     message.extend_from_slice(nonce.as_bytes());
-    message.push(b'.');
+    message.extend_from_slice(&(payload.len() as u64).to_be_bytes());
     message.extend_from_slice(payload);
     message
 }
@@ -192,9 +197,40 @@ fn decode_hex(input: &str) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
 
+
+    #[test]
+    fn canonical_encoding_separates_nonce_from_payload() {
+        let secret = b"testsecret0123456789abcdef01234567";
+        let ts = now_secs();
+        let signature = sign(secret, b"c", ts, "a.b");
+        let mut verifier = Verifier::new(secret);
+        let substituted = Webhook {
+            payload: b"b.c",
+            signature: &signature,
+            timestamp: ts,
+            nonce: "a",
+        };
+        assert_eq!(verifier.verify(&substituted), Err(VerifyError::BadSignature));
+    }
+
+    #[test]
+    fn rejects_short_secrets_and_oversized_nonces() {
+        let payload = b"body";
+        let ts = now_secs();
+        let nonce = "n";
+        let signature = sign(b"short", payload, ts, nonce);
+        let mut weak = Verifier::new(b"short");
+        assert_eq!(weak.verify(&Webhook { payload, signature: &signature, timestamp: ts, nonce }), Err(VerifyError::WeakSecret));
+
+        let secret = b"testsecret0123456789abcdef01234567";
+        let signature = sign(secret, payload, ts, &"n".repeat(257));
+        let mut verifier = Verifier::new(secret);
+        assert_eq!(verifier.verify(&Webhook { payload, signature: &signature, timestamp: ts, nonce: &"n".repeat(257) }), Err(VerifyError::MissingFields));
+    }
+
     #[test]
     fn good_signature() {
-        let secret = b"testsecret";
+        let secret = b"testsecret0123456789abcdef01234567";
         let mut v = Verifier::new(secret);
         let payload = b"{\"event\":\"payment.succeeded\"}";
         let ts = now_secs();

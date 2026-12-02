@@ -56,7 +56,7 @@ In production, the sender should generate the signature. The public `sign` helpe
 ## In-memory retry queue
 
 ```rust
-use payhook::RetryQueue;
+use payhook::{RetryDisposition, RetryQueue};
 
 fn schedule_retry() -> Result<(), Box<dyn std::error::Error>> {
     let mut retries = RetryQueue::new(5);

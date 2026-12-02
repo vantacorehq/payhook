@@ -118,6 +118,14 @@ impl Verifier {
 pub struct RetryQueue {
     items: VecDeque<RetryItem>,
     max_attempts: u32,
+    capacity: usize,
+    max_payload_bytes: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueueError {
+    Full,
+    PayloadTooLarge,
 }
 
 struct RetryItem {
@@ -127,17 +135,27 @@ struct RetryItem {
 
 impl RetryQueue {
     pub fn new(max_attempts: u32) -> Self {
-        Self {
-            items: VecDeque::new(),
-            max_attempts,
-        }
+        Self::with_limits(max_attempts, DEFAULT_RETRY_CAPACITY, DEFAULT_MAX_PAYLOAD_BYTES)
     }
 
-    pub fn enqueue(&mut self, payload: Vec<u8>) {
-        self.items.push_back(RetryItem {
-            payload,
-            next_at: now_secs(),
-        });
+    /// Construct a queue with explicit item-count and payload-size bounds.
+    pub fn with_limits(max_attempts: u32, capacity: usize, max_payload_bytes: usize) -> Self {
+        Self { items: VecDeque::new(), max_attempts, capacity, max_payload_bytes }
+    }
+
+    pub fn enqueue(&mut self, payload: Vec<u8>) -> Result<(), QueueError> {
+        self.push(payload, now_secs())
+    }
+
+    fn push(&mut self, payload: Vec<u8>, next_at: u64) -> Result<(), QueueError> {
+        if payload.len() > self.max_payload_bytes {
+            return Err(QueueError::PayloadTooLarge);
+        }
+        if self.items.len() >= self.capacity {
+            return Err(QueueError::Full);
+        }
+        self.items.push_back(RetryItem { payload, next_at });
+        Ok(())
     }
 
     /// Pop items that are due. Caller decides success/failure.
@@ -147,15 +165,20 @@ impl RetryQueue {
         self.items.remove(due).map(|item| item.payload)
     }
 
-    pub fn requeue_failed(&mut self, payload: Vec<u8>, attempts: u32) {
+    pub fn requeue_failed(&mut self, payload: Vec<u8>, attempts: u32) -> Result<(), QueueError> {
         if attempts >= self.max_attempts {
-            return;
+            return Ok(());
         }
         let delay = 1u64 << attempts.min(10);
-        self.items.push_back(RetryItem {
-            payload,
-            next_at: now_secs().saturating_add(delay),
-        });
+        self.push(payload, now_secs().saturating_add(delay))
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    pub fn remaining_capacity(&self) -> usize {
+        self.capacity.saturating_sub(self.items.len())
     }
 
     /// Number of queued retries, including delayed items.

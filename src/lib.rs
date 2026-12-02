@@ -144,6 +144,7 @@ impl std::fmt::Display for QueueError {
 
 impl std::error::Error for QueueError {}
 
+#[derive(PartialEq, Eq)]
 pub struct QueueInsertError {
     reason: QueueError,
     payload: Vec<u8>,
@@ -180,10 +181,10 @@ impl std::fmt::Display for QueueInsertError {
 
 impl std::error::Error for QueueInsertError {}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RetryDisposition {
     Enqueued,
-    AttemptsExhausted,
+    AttemptsExhausted(Vec<u8>),
 }
 
 struct RetryItem {
@@ -256,7 +257,7 @@ impl RetryQueue {
         attempts: u32,
     ) -> Result<RetryDisposition, QueueInsertError> {
         if attempts >= self.max_attempts {
-            return Ok(RetryDisposition::AttemptsExhausted);
+            return Ok(RetryDisposition::AttemptsExhausted(payload));
         }
         let delay = 1u64 << attempts.min(10);
         self.push(payload, now_secs().saturating_add(delay))?;
@@ -533,10 +534,10 @@ mod tests {
         assert_eq!(queue.remaining_capacity(), 0);
         let full = queue.enqueue(b"two".to_vec()).unwrap_err();
         assert_eq!(full.reason(), QueueError::Full);
-        assert_eq!(full.into_parts().1, b"two");
+        assert_eq!(full.into_parts().1, b"two".to_vec());
         let oversized = queue.enqueue(b"large".to_vec()).unwrap_err();
         assert_eq!(oversized.reason(), QueueError::PayloadTooLarge);
-        assert_eq!(oversized.into_parts().1, b"large");
+        assert_eq!(oversized.into_parts().1, b"large".to_vec());
         assert_eq!(queue.pop_due(), Some(b"one".to_vec()));
         assert_eq!(queue.remaining_capacity(), 1);
     }
@@ -546,7 +547,7 @@ mod tests {
         let mut queue = RetryQueue::with_limits(1, 2, 16);
         assert_eq!(
             queue.requeue_failed(b"done".to_vec(), 1),
-            Ok(RetryDisposition::AttemptsExhausted)
+            Ok(RetryDisposition::AttemptsExhausted(b"done".to_vec()))
         );
         assert!(queue.is_empty());
         assert_eq!(
@@ -581,7 +582,7 @@ mod tests {
         assert_eq!(queue.queued_bytes(), 4);
         let error = queue.enqueue(b"56".to_vec()).unwrap_err();
         assert_eq!(error.reason(), QueueError::ByteCapacityExceeded);
-        assert_eq!(error.into_parts().1, b"56");
+        assert_eq!(error.into_parts().1, b"56".to_vec());
         assert_eq!(queue.remaining_byte_capacity(), 1);
         assert_eq!(queue.pop_due(), Some(b"1234".to_vec()));
         assert_eq!(queue.queued_bytes(), 0);

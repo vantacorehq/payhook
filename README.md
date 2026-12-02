@@ -76,7 +76,7 @@ fn schedule_retry() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-The queue is intentionally process-local and best-effort. Persist retry state externally if losing queued work during a restart is unacceptable. `enqueue` and `requeue_failed` return `QueueInsertError` when capacity or payload-size limits are exceeded; `into_parts()` recovers the original payload. When attempts are exhausted, `RetryDisposition::AttemptsExhausted(payload)` returns the payload for a dead-letter handler. `requeue_failed(payload, attempts)` drops the item once `attempts >= max_attempts`; otherwise it schedules exponential delays capped at 1024 seconds. Use `RetryQueue::with_limits` to choose explicit bounds.
+The queue is intentionally process-local and best-effort. Persist retry state externally if losing queued work during a restart is unacceptable. `enqueue` and `requeue_failed` return `QueueInsertError` when capacity or payload-size limits are exceeded; `into_parts()` recovers the original payload. When attempts are exhausted, `RetryDisposition::AttemptsExhausted(payload)` returns the payload for a dead-letter handler. `requeue_failed(payload, attempts)` drops the item once `attempts >= max_attempts`; otherwise it schedules exponential delays capped at 1024 seconds. Use `RetryQueue::with_limits` to choose item-count and per-item bounds, or `RetryQueue::with_total_limit` to also set the aggregate queued-byte budget.
 
 ## Validation
 

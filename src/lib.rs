@@ -132,6 +132,60 @@ pub enum QueueError {
     ByteCapacityExceeded,
 }
 
+impl std::fmt::Display for QueueError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Full => "retry queue item capacity reached",
+            Self::PayloadTooLarge => "retry payload exceeds the per-item limit",
+            Self::ByteCapacityExceeded => "retry queue byte budget reached",
+        })
+    }
+}
+
+impl std::error::Error for QueueError {}
+
+pub struct QueueInsertError {
+    reason: QueueError,
+    payload: Vec<u8>,
+}
+
+impl QueueInsertError {
+    pub fn reason(&self) -> QueueError {
+        self.reason
+    }
+
+    pub fn payload_len(&self) -> usize {
+        self.payload.len()
+    }
+
+    pub fn into_parts(self) -> (QueueError, Vec<u8>) {
+        (self.reason, self.payload)
+    }
+}
+
+impl std::fmt::Debug for QueueInsertError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QueueInsertError")
+            .field("reason", &self.reason)
+            .field("payload_len", &self.payload.len())
+            .finish()
+    }
+}
+
+impl std::fmt::Display for QueueInsertError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.reason.fmt(f)
+    }
+}
+
+impl std::error::Error for QueueInsertError {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetryDisposition {
+    Enqueued,
+    AttemptsExhausted,
+}
+
 struct RetryItem {
     payload: Vec<u8>,
     next_at: u64,
@@ -164,20 +218,23 @@ impl RetryQueue {
         }
     }
 
-    pub fn enqueue(&mut self, payload: Vec<u8>) -> Result<(), QueueError> {
+    pub fn enqueue(&mut self, payload: Vec<u8>) -> Result<(), QueueInsertError> {
         self.push(payload, now_secs())
     }
 
-    fn push(&mut self, payload: Vec<u8>, next_at: u64) -> Result<(), QueueError> {
+    fn push(&mut self, payload: Vec<u8>, next_at: u64) -> Result<(), QueueInsertError> {
         if payload.len() > self.max_payload_bytes {
-            return Err(QueueError::PayloadTooLarge);
+            return Err(QueueInsertError { reason: QueueError::PayloadTooLarge, payload });
         }
         if self.items.len() >= self.capacity {
-            return Err(QueueError::Full);
+            return Err(QueueInsertError { reason: QueueError::Full, payload });
         }
-        let new_total = self.queued_bytes.checked_add(payload.len()).ok_or(QueueError::ByteCapacityExceeded)?;
+        let new_total = match self.queued_bytes.checked_add(payload.len()) {
+            Some(total) => total,
+            None => return Err(QueueInsertError { reason: QueueError::ByteCapacityExceeded, payload }),
+        };
         if new_total > self.max_total_bytes {
-            return Err(QueueError::ByteCapacityExceeded);
+            return Err(QueueInsertError { reason: QueueError::ByteCapacityExceeded, payload });
         }
         self.items.push_back(RetryItem { payload, next_at });
         self.queued_bytes = new_total;
@@ -193,12 +250,17 @@ impl RetryQueue {
         Some(item.payload)
     }
 
-    pub fn requeue_failed(&mut self, payload: Vec<u8>, attempts: u32) -> Result<(), QueueError> {
+    pub fn requeue_failed(
+        &mut self,
+        payload: Vec<u8>,
+        attempts: u32,
+    ) -> Result<RetryDisposition, QueueInsertError> {
         if attempts >= self.max_attempts {
-            return Ok(());
+            return Ok(RetryDisposition::AttemptsExhausted);
         }
         let delay = 1u64 << attempts.min(10);
-        self.push(payload, now_secs().saturating_add(delay))
+        self.push(payload, now_secs().saturating_add(delay))?;
+        Ok(RetryDisposition::Enqueued)
     }
 
     pub fn capacity(&self) -> usize {

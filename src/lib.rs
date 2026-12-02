@@ -175,7 +175,7 @@ impl std::fmt::Debug for QueueInsertError {
 
 impl std::fmt::Display for QueueInsertError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.reason.fmt(f)
+        std::fmt::Display::fmt(&self.reason, f)
     }
 }
 

@@ -5,9 +5,10 @@ A small Rust library for authenticating inbound webhooks and scheduling in-memor
 ## What it provides
 
 - HMAC-SHA256 verification using the audited `hmac` and `sha2` crates.
-- Timestamp freshness checks with a configurable-in-code 300-second acceptance window and 60-second future-clock allowance.
+- Timestamp freshness checks with a 300-second acceptance window and 60-second future-clock allowance.
+- A 1 MiB default payload limit and a bounded replay cache (50,000 live nonces per verifier by default).
 - Per-verifier nonce replay rejection.
-- An in-memory retry queue with exponential delay and a caller-controlled attempt count.
+- A bounded in-memory retry queue (10,000 items by default), per-item payload limits and exponential delay.
 
 ## Security and delivery boundaries
 
@@ -15,7 +16,7 @@ This crate verifies a custom versioned binary message: a domain-separation tag, 
 
 It is **not** Stripe's `Stripe-Signature` header format or a drop-in implementation of any payment provider's webhook protocol.
 
-Replay state and retry items live only in process memory. They are lost on restart and are not shared between processes. The retry queue does not provide durable delivery, exactly-once processing, idempotency storage, dead-letter persistence, network transport, or audit logging. Applications needing those guarantees must provide durable storage and idempotent handlers.
+Replay state and retry items live only in process memory. The replay cache and retry queue have explicit capacity limits; callers receive errors when those limits are reached. They are lost on restart and are not shared between processes. The retry queue does not provide durable delivery, exactly-once processing, idempotency storage, dead-letter persistence, network transport, or audit logging. Applications needing those guarantees must provide durable storage and idempotent handlers.
 
 Use a unique secret per integration, keep it outside source control, compare signatures only through the HMAC verification API, and avoid logging secrets or full sensitive payloads.
 
@@ -57,16 +58,19 @@ In production, the sender should generate the signature. The public `sign` helpe
 ```rust
 use payhook::RetryQueue;
 
-let mut retries = RetryQueue::new(5);
-retries.enqueue(b"delivery-1".to_vec());
+fn schedule_retry() -> Result<(), Box<dyn std::error::Error>> {
+    let mut retries = RetryQueue::new(5);
+    retries.enqueue(b"delivery-1".to_vec())?;
 
-if let Some(payload) = retries.pop_due() {
-    // Attempt delivery. On failure, pass the incremented attempt count back:
-    retries.requeue_failed(payload, 0);
+    if let Some(payload) = retries.pop_due() {
+        // Attempt delivery. On failure, pass the incremented attempt count back:
+        retries.requeue_failed(payload, 0)?;
+    }
+    Ok(())
 }
 ```
 
-The queue is intentionally process-local and best-effort. Persist retry state externally if losing queued work during a restart is unacceptable. `requeue_failed(payload, attempts)` drops the item once `attempts >= max_attempts`; otherwise it schedules exponential delays capped at 1024 seconds.
+The queue is intentionally process-local and best-effort. Persist retry state externally if losing queued work during a restart is unacceptable. `enqueue` and `requeue_failed` return `QueueError` when capacity or payload-size limits are exceeded. `requeue_failed(payload, attempts)` drops the item once `attempts >= max_attempts`; otherwise it schedules exponential delays capped at 1024 seconds. Use `RetryQueue::with_limits` to choose explicit bounds.
 
 ## Validation
 

@@ -487,4 +487,36 @@ mod tests {
         assert_eq!(queue.len(), 1);
     }
 
+    #[test]
+    fn replay_cache_rejects_invalid_nonce_characters() {
+        let secret = b"testsecret0123456789abcdef01234567";
+        let timestamp = now_secs();
+        let nonce = "bad/nonce";
+        let signature = sign(secret, b"body", timestamp, nonce);
+        let mut verifier = Verifier::new(secret);
+        assert_eq!(
+            verifier.verify(&Webhook {
+                payload: b"body",
+                signature: &signature,
+                timestamp,
+                nonce,
+            }),
+            Err(VerifyError::MissingFields)
+        );
+    }
+
+    #[test]
+    fn retry_queue_enforces_aggregate_byte_budget() {
+        let mut queue = RetryQueue::with_total_limit(3, 10, 8, 5);
+        assert_eq!(queue.enqueue(b"1234".to_vec()), Ok(()));
+        assert_eq!(queue.queued_bytes(), 4);
+        assert_eq!(
+            queue.enqueue(b"56".to_vec()),
+            Err(QueueError::ByteCapacityExceeded)
+        );
+        assert_eq!(queue.remaining_byte_capacity(), 1);
+        assert_eq!(queue.pop_due(), Some(b"1234".to_vec()));
+        assert_eq!(queue.queued_bytes(), 0);
+    }
+
 }

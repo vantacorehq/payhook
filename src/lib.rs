@@ -44,11 +44,21 @@ pub struct Verifier {
 
 impl Verifier {
     pub fn new(secret: &[u8]) -> Self {
-        Self::with_limits(secret, 300, DEFAULT_MAX_PAYLOAD_BYTES, DEFAULT_MAX_SEEN_NONCES)
+        Self::with_limits(
+            secret,
+            300,
+            DEFAULT_MAX_PAYLOAD_BYTES,
+            DEFAULT_MAX_SEEN_NONCES,
+        )
     }
 
     /// Configure the freshness window and bounded memory limits.
-    pub fn with_limits(secret: &[u8], window_secs: u64, max_payload_bytes: usize, max_seen_nonces: usize) -> Self {
+    pub fn with_limits(
+        secret: &[u8],
+        window_secs: u64,
+        max_payload_bytes: usize,
+        max_seen_nonces: usize,
+    ) -> Self {
         Self {
             secret: secret.to_vec(),
             seen: HashMap::new(),
@@ -68,7 +78,10 @@ impl Verifier {
         if wh.nonce.is_empty()
             || wh.signature.is_empty()
             || wh.nonce.len() > 256
-            || !wh.nonce.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+            || !wh
+                .nonce
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
         {
             return Err(VerifyError::MissingFields);
         }
@@ -194,12 +207,21 @@ struct RetryItem {
 
 impl RetryQueue {
     pub fn new(max_attempts: u32) -> Self {
-        Self::with_limits(max_attempts, DEFAULT_RETRY_CAPACITY, DEFAULT_MAX_PAYLOAD_BYTES)
+        Self::with_limits(
+            max_attempts,
+            DEFAULT_RETRY_CAPACITY,
+            DEFAULT_MAX_PAYLOAD_BYTES,
+        )
     }
 
     /// Construct a queue with explicit item-count and payload-size bounds.
     pub fn with_limits(max_attempts: u32, capacity: usize, max_payload_bytes: usize) -> Self {
-        Self::with_total_limit(max_attempts, capacity, max_payload_bytes, DEFAULT_MAX_QUEUE_BYTES)
+        Self::with_total_limit(
+            max_attempts,
+            capacity,
+            max_payload_bytes,
+            DEFAULT_MAX_QUEUE_BYTES,
+        )
     }
 
     /// Configure both per-item and aggregate queued payload memory limits.
@@ -225,10 +247,16 @@ impl RetryQueue {
 
     fn push(&mut self, payload: Vec<u8>, next_at: u64) -> Result<(), QueueInsertError> {
         if payload.len() > self.max_payload_bytes {
-            return Err(QueueInsertError { reason: QueueError::PayloadTooLarge, payload });
+            return Err(QueueInsertError {
+                reason: QueueError::PayloadTooLarge,
+                payload,
+            });
         }
         if self.items.len() >= self.capacity {
-            return Err(QueueInsertError { reason: QueueError::Full, payload });
+            return Err(QueueInsertError {
+                reason: QueueError::Full,
+                payload,
+            });
         }
         let new_total = match self.queued_bytes.checked_add(payload.len()) {
             Some(total) => total,

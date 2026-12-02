@@ -531,11 +531,12 @@ mod tests {
         let mut queue = RetryQueue::with_limits(3, 1, 4);
         assert_eq!(queue.enqueue(b"one".to_vec()), Ok(()));
         assert_eq!(queue.remaining_capacity(), 0);
-        assert_eq!(queue.enqueue(b"two".to_vec()), Err(QueueError::Full));
-        assert_eq!(
-            queue.enqueue(b"large".to_vec()),
-            Err(QueueError::PayloadTooLarge)
-        );
+        let full = queue.enqueue(b"two".to_vec()).unwrap_err();
+        assert_eq!(full.reason(), QueueError::Full);
+        assert_eq!(full.into_parts().1, b"two");
+        let oversized = queue.enqueue(b"large".to_vec()).unwrap_err();
+        assert_eq!(oversized.reason(), QueueError::PayloadTooLarge);
+        assert_eq!(oversized.into_parts().1, b"large");
         assert_eq!(queue.pop_due(), Some(b"one".to_vec()));
         assert_eq!(queue.remaining_capacity(), 1);
     }
@@ -543,9 +544,15 @@ mod tests {
     #[test]
     fn retry_limit_drops_without_requeueing() {
         let mut queue = RetryQueue::with_limits(1, 2, 16);
-        assert_eq!(queue.requeue_failed(b"done".to_vec(), 1), Ok(()));
+        assert_eq!(
+            queue.requeue_failed(b"done".to_vec(), 1),
+            Ok(RetryDisposition::AttemptsExhausted)
+        );
         assert!(queue.is_empty());
-        assert_eq!(queue.requeue_failed(b"retry".to_vec(), 0), Ok(()));
+        assert_eq!(
+            queue.requeue_failed(b"retry".to_vec(), 0),
+            Ok(RetryDisposition::Enqueued)
+        );
         assert_eq!(queue.len(), 1);
     }
 
@@ -572,10 +579,9 @@ mod tests {
         let mut queue = RetryQueue::with_total_limit(3, 10, 8, 5);
         assert_eq!(queue.enqueue(b"1234".to_vec()), Ok(()));
         assert_eq!(queue.queued_bytes(), 4);
-        assert_eq!(
-            queue.enqueue(b"56".to_vec()),
-            Err(QueueError::ByteCapacityExceeded)
-        );
+        let error = queue.enqueue(b"56".to_vec()).unwrap_err();
+        assert_eq!(error.reason(), QueueError::ByteCapacityExceeded);
+        assert_eq!(error.into_parts().1, b"56");
         assert_eq!(queue.remaining_byte_capacity(), 1);
         assert_eq!(queue.pop_due(), Some(b"1234".to_vec()));
         assert_eq!(queue.queued_bytes(), 0);

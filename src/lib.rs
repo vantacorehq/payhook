@@ -232,10 +232,18 @@ impl RetryQueue {
         }
         let new_total = match self.queued_bytes.checked_add(payload.len()) {
             Some(total) => total,
-            None => return Err(QueueInsertError { reason: QueueError::ByteCapacityExceeded, payload }),
+            None => {
+                return Err(QueueInsertError {
+                    reason: QueueError::ByteCapacityExceeded,
+                    payload,
+                })
+            }
         };
         if new_total > self.max_total_bytes {
-            return Err(QueueInsertError { reason: QueueError::ByteCapacityExceeded, payload });
+            return Err(QueueInsertError {
+                reason: QueueError::ByteCapacityExceeded,
+                payload,
+            });
         }
         self.items.push_back(RetryItem { payload, next_at });
         self.queued_bytes = new_total;
@@ -507,12 +515,14 @@ mod tests {
 
         let first_nonce = "first";
         let first_signature = sign(secret, b"one", timestamp, first_nonce);
-        assert!(verifier.verify(&Webhook {
-            payload: b"one",
-            signature: &first_signature,
-            timestamp,
-            nonce: first_nonce,
-        }).is_ok());
+        assert!(verifier
+            .verify(&Webhook {
+                payload: b"one",
+                signature: &first_signature,
+                timestamp,
+                nonce: first_nonce,
+            })
+            .is_ok());
 
         let second_nonce = "second";
         let second_signature = sign(secret, b"two", timestamp, second_nonce);
@@ -587,5 +597,4 @@ mod tests {
         assert_eq!(queue.pop_due(), Some(b"1234".to_vec()));
         assert_eq!(queue.queued_bytes(), 0);
     }
-
 }

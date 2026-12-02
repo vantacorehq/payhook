@@ -6,6 +6,10 @@ use sha2::Sha256;
 use std::collections::{HashMap, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+const DEFAULT_MAX_PAYLOAD_BYTES: usize = 1024 * 1024;
+const DEFAULT_MAX_SEEN_NONCES: usize = 50_000;
+const DEFAULT_RETRY_CAPACITY: usize = 10_000;
+
 /// Incoming webhook.
 pub struct Webhook<'a> {
     pub payload: &'a [u8],
@@ -23,6 +27,8 @@ pub enum VerifyError {
     MissingFields,
     EmptySecret,
     WeakSecret,
+    PayloadTooLarge,
+    ReplayCacheFull,
 }
 
 /// HMAC verifier with replay window.
@@ -31,14 +37,23 @@ pub struct Verifier {
     /// seen nonces in current window (nonce → timestamp)
     seen: HashMap<String, u64>,
     window_secs: u64,
+    max_payload_bytes: usize,
+    max_seen_nonces: usize,
 }
 
 impl Verifier {
     pub fn new(secret: &[u8]) -> Self {
+        Self::with_limits(secret, 300, DEFAULT_MAX_PAYLOAD_BYTES, DEFAULT_MAX_SEEN_NONCES)
+    }
+
+    /// Configure the freshness window and bounded memory limits.
+    pub fn with_limits(secret: &[u8], window_secs: u64, max_payload_bytes: usize, max_seen_nonces: usize) -> Self {
         Self {
             secret: secret.to_vec(),
             seen: HashMap::new(),
-            window_secs: 300,
+            window_secs,
+            max_payload_bytes,
+            max_seen_nonces,
         }
     }
 
@@ -49,8 +64,15 @@ impl Verifier {
         if self.secret.len() < 32 {
             return Err(VerifyError::WeakSecret);
         }
-        if wh.nonce.is_empty() || wh.signature.is_empty() || wh.nonce.len() > 256 {
+        if wh.nonce.is_empty()
+            || wh.signature.is_empty()
+            || wh.nonce.len() > 256
+            || !wh.nonce.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+        {
             return Err(VerifyError::MissingFields);
+        }
+        if wh.payload.len() > self.max_payload_bytes {
+            return Err(VerifyError::PayloadTooLarge);
         }
         let now = now_secs();
         self.gc(now);
@@ -77,7 +99,10 @@ impl Verifier {
             return Err(VerifyError::BadSignature);
         }
 
-        // Record nonce
+        // Only authenticated deliveries consume replay-cache capacity.
+        if self.seen.len() >= self.max_seen_nonces {
+            return Err(VerifyError::ReplayCacheFull);
+        }
         self.seen.insert(wh.nonce.to_string(), wh.timestamp);
 
         Ok(())

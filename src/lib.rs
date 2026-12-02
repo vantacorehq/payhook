@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const DEFAULT_MAX_PAYLOAD_BYTES: usize = 1024 * 1024;
 const DEFAULT_MAX_SEEN_NONCES: usize = 50_000;
 const DEFAULT_RETRY_CAPACITY: usize = 10_000;
+const DEFAULT_MAX_QUEUE_BYTES: usize = 64 * 1024 * 1024;
 
 /// Incoming webhook.
 pub struct Webhook<'a> {
@@ -120,12 +121,15 @@ pub struct RetryQueue {
     max_attempts: u32,
     capacity: usize,
     max_payload_bytes: usize,
+    max_total_bytes: usize,
+    queued_bytes: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueueError {
     Full,
     PayloadTooLarge,
+    ByteCapacityExceeded,
 }
 
 struct RetryItem {
@@ -140,7 +144,24 @@ impl RetryQueue {
 
     /// Construct a queue with explicit item-count and payload-size bounds.
     pub fn with_limits(max_attempts: u32, capacity: usize, max_payload_bytes: usize) -> Self {
-        Self { items: VecDeque::new(), max_attempts, capacity, max_payload_bytes }
+        Self::with_total_limit(max_attempts, capacity, max_payload_bytes, DEFAULT_MAX_QUEUE_BYTES)
+    }
+
+    /// Configure both per-item and aggregate queued payload memory limits.
+    pub fn with_total_limit(
+        max_attempts: u32,
+        capacity: usize,
+        max_payload_bytes: usize,
+        max_total_bytes: usize,
+    ) -> Self {
+        Self {
+            items: VecDeque::new(),
+            max_attempts,
+            capacity,
+            max_payload_bytes,
+            max_total_bytes,
+            queued_bytes: 0,
+        }
     }
 
     pub fn enqueue(&mut self, payload: Vec<u8>) -> Result<(), QueueError> {
@@ -154,7 +175,12 @@ impl RetryQueue {
         if self.items.len() >= self.capacity {
             return Err(QueueError::Full);
         }
+        let new_total = self.queued_bytes.checked_add(payload.len()).ok_or(QueueError::ByteCapacityExceeded)?;
+        if new_total > self.max_total_bytes {
+            return Err(QueueError::ByteCapacityExceeded);
+        }
         self.items.push_back(RetryItem { payload, next_at });
+        self.queued_bytes = new_total;
         Ok(())
     }
 
@@ -162,7 +188,9 @@ impl RetryQueue {
     pub fn pop_due(&mut self) -> Option<Vec<u8>> {
         let now = now_secs();
         let due = self.items.iter().position(|item| item.next_at <= now)?;
-        self.items.remove(due).map(|item| item.payload)
+        let item = self.items.remove(due)?;
+        self.queued_bytes = self.queued_bytes.saturating_sub(item.payload.len());
+        Some(item.payload)
     }
 
     pub fn requeue_failed(&mut self, payload: Vec<u8>, attempts: u32) -> Result<(), QueueError> {
@@ -179,6 +207,14 @@ impl RetryQueue {
 
     pub fn remaining_capacity(&self) -> usize {
         self.capacity.saturating_sub(self.items.len())
+    }
+
+    pub fn queued_bytes(&self) -> usize {
+        self.queued_bytes
+    }
+
+    pub fn remaining_byte_capacity(&self) -> usize {
+        self.max_total_bytes.saturating_sub(self.queued_bytes)
     }
 
     /// Number of queued retries, including delayed items.

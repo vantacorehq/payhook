@@ -8,7 +8,7 @@ A small Rust library for authenticating inbound webhooks and scheduling in-memor
 - Timestamp freshness checks with a 300-second acceptance window and 60-second future-clock allowance.
 - A 1 MiB default payload limit and a bounded replay cache (50,000 live nonces per verifier by default).
 - Per-verifier nonce replay rejection.
-- A bounded in-memory retry queue (10,000 items by default), per-item payload limits and exponential delay.
+- A bounded in-memory retry queue (10,000 items, 1 MiB per item and 64 MiB aggregate payload budget by default), with exponential delay.
 
 ## Security and delivery boundaries
 
@@ -64,13 +64,19 @@ fn schedule_retry() -> Result<(), Box<dyn std::error::Error>> {
 
     if let Some(payload) = retries.pop_due() {
         // Attempt delivery. On failure, pass the incremented attempt count back:
-        retries.requeue_failed(payload, 0)?;
+        match retries.requeue_failed(payload, 0)? {
+            RetryDisposition::Enqueued => {},
+            RetryDisposition::AttemptsExhausted(payload) => {
+                // Hand the returned payload to your dead-letter handler.
+                let _ = payload;
+            }
+        }
     }
     Ok(())
 }
 ```
 
-The queue is intentionally process-local and best-effort. Persist retry state externally if losing queued work during a restart is unacceptable. `enqueue` and `requeue_failed` return `QueueError` when capacity or payload-size limits are exceeded. `requeue_failed(payload, attempts)` drops the item once `attempts >= max_attempts`; otherwise it schedules exponential delays capped at 1024 seconds. Use `RetryQueue::with_limits` to choose explicit bounds.
+The queue is intentionally process-local and best-effort. Persist retry state externally if losing queued work during a restart is unacceptable. `enqueue` and `requeue_failed` return `QueueInsertError` when capacity or payload-size limits are exceeded; `into_parts()` recovers the original payload. When attempts are exhausted, `RetryDisposition::AttemptsExhausted(payload)` returns the payload for a dead-letter handler. `requeue_failed(payload, attempts)` drops the item once `attempts >= max_attempts`; otherwise it schedules exponential delays capped at 1024 seconds. Use `RetryQueue::with_limits` to choose explicit bounds.
 
 ## Validation
 

@@ -381,4 +381,74 @@ mod tests {
         };
         assert_eq!(verifier.verify(&webhook), Err(VerifyError::EmptySecret));
     }
+    #[test]
+    fn rejects_oversized_payload_before_hmac_work() {
+        let secret = b"testsecret0123456789abcdef01234567";
+        let payload = b"12345";
+        let timestamp = now_secs();
+        let nonce = "n-size";
+        let signature = sign(secret, payload, timestamp, nonce);
+        let mut verifier = Verifier::with_limits(secret, 300, 4, 10);
+        assert_eq!(
+            verifier.verify(&Webhook {
+                payload,
+                signature: &signature,
+                timestamp,
+                nonce,
+            }),
+            Err(VerifyError::PayloadTooLarge)
+        );
+    }
+
+    #[test]
+    fn replay_cache_has_a_hard_capacity() {
+        let secret = b"testsecret0123456789abcdef01234567";
+        let timestamp = now_secs();
+        let mut verifier = Verifier::with_limits(secret, 300, 1024, 1);
+
+        let first_nonce = "first";
+        let first_signature = sign(secret, b"one", timestamp, first_nonce);
+        assert!(verifier.verify(&Webhook {
+            payload: b"one",
+            signature: &first_signature,
+            timestamp,
+            nonce: first_nonce,
+        }).is_ok());
+
+        let second_nonce = "second";
+        let second_signature = sign(secret, b"two", timestamp, second_nonce);
+        assert_eq!(
+            verifier.verify(&Webhook {
+                payload: b"two",
+                signature: &second_signature,
+                timestamp,
+                nonce: second_nonce,
+            }),
+            Err(VerifyError::ReplayCacheFull)
+        );
+    }
+
+    #[test]
+    fn retry_queue_enforces_capacity_and_payload_bounds() {
+        let mut queue = RetryQueue::with_limits(3, 1, 4);
+        assert_eq!(queue.enqueue(b"one".to_vec()), Ok(()));
+        assert_eq!(queue.remaining_capacity(), 0);
+        assert_eq!(queue.enqueue(b"two".to_vec()), Err(QueueError::Full));
+        assert_eq!(
+            queue.enqueue(b"large".to_vec()),
+            Err(QueueError::PayloadTooLarge)
+        );
+        assert_eq!(queue.pop_due(), Some(b"one".to_vec()));
+        assert_eq!(queue.remaining_capacity(), 1);
+    }
+
+    #[test]
+    fn retry_limit_drops_without_requeueing() {
+        let mut queue = RetryQueue::with_limits(1, 2, 16);
+        assert_eq!(queue.requeue_failed(b"done".to_vec(), 1), Ok(()));
+        assert!(queue.is_empty());
+        assert_eq!(queue.requeue_failed(b"retry".to_vec(), 0), Ok(()));
+        assert_eq!(queue.len(), 1);
+    }
+
 }

@@ -24,5 +24,7 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Test all targets
         run: cargo test --all-targets
+      - name: Test documentation examples
+        run: cargo test --doc
       - name: Test release profile
         run: cargo test --release --all-targets

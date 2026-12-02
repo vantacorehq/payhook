@@ -1,8 +1,8 @@
 [package]
 name = "payhook"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Webhook engine for Stripe / Crypto / TON / USDT. HMAC verification, replay protection, guaranteed retries. Pure Rust."
+description = "Custom webhook authentication with bounded replay protection and an in-memory retry queue."
 license = "MIT"
 repository = "https://github.com/vantacorehq/payhook"
 keywords = ["webhook", "stripe", "payments", "hmac", "idempotency"]

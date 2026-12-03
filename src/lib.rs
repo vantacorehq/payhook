@@ -5,6 +5,7 @@ use hmac::{Hmac, Mac};
 use sha2::Sha256;
 use std::collections::{HashMap, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
+use zeroize::Zeroize;
 
 const DEFAULT_MAX_PAYLOAD_BYTES: usize = 1024 * 1024;
 const DEFAULT_MAX_SEEN_NONCES: usize = 50_000;
@@ -126,6 +127,12 @@ impl Verifier {
     fn gc(&mut self, now: u64) {
         self.seen
             .retain(|_, ts| ts.saturating_add(self.window_secs) >= now);
+    }
+}
+
+impl Drop for Verifier {
+    fn drop(&mut self) {
+        self.secret.zeroize();
     }
 }
 

@@ -18,7 +18,7 @@ It is **not** Stripe's `Stripe-Signature` header format or a drop-in implementat
 
 Replay state and retry items live only in process memory. The replay cache and retry queue have explicit capacity limits; callers receive errors when those limits are reached. They are lost on restart and are not shared between processes. The retry queue does not provide durable delivery, exactly-once processing, idempotency storage, dead-letter persistence, network transport, or audit logging. Applications needing those guarantees must provide durable storage and idempotent handlers.
 
-Use a unique secret per integration, keep it outside source control, compare signatures only through the HMAC verification API, and avoid logging secrets or full sensitive payloads.
+Use a unique secret per integration, keep it outside source control, compare signatures only through the HMAC verification API, and avoid logging secrets or full sensitive payloads. The verifier zeroizes its owned secret buffer when dropped; callers remain responsible for the original key buffer.
 
 ## Install
 

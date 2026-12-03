@@ -96,11 +96,6 @@ impl Verifier {
             return Err(VerifyError::Expired);
         }
 
-        // Replay check
-        if self.seen.contains_key(wh.nonce) {
-            return Err(VerifyError::Replay);
-        }
-
         let signed = signed_message(wh.payload, wh.timestamp, wh.nonce);
         let expected = match decode_hex(wh.signature) {
             Some(value) => value,
@@ -111,6 +106,12 @@ impl Verifier {
         mac.update(&signed);
         if mac.verify_slice(&expected).is_err() {
             return Err(VerifyError::BadSignature);
+        }
+
+        // Check replay state only after authentication; otherwise an invalid
+        // request can probe whether a nonce has already been used.
+        if self.seen.contains_key(wh.nonce) {
+            return Err(VerifyError::Replay);
         }
 
         // Only authenticated deliveries consume replay-cache capacity.
@@ -463,6 +464,14 @@ mod tests {
             nonce,
         };
         assert!(v.verify(&wh).is_ok());
+
+        let invalid = Webhook {
+            payload,
+            signature: &"0".repeat(64),
+            timestamp: ts,
+            nonce,
+        };
+        assert_eq!(v.verify(&invalid), Err(VerifyError::BadSignature));
         assert_eq!(v.verify(&wh), Err(VerifyError::Replay));
     }
     #[test]

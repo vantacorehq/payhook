@@ -11,3 +11,4 @@ categories = ["web-programming", "network-programming"]
 [dependencies]
 hmac = "0.12"
 sha2 = "0.10"
+zeroize = "1.8"

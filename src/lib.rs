@@ -562,7 +562,9 @@ mod tests {
         let secret = b"testsecret0123456789abcdef01234567";
         let now = now_secs();
         let mut verifier = Verifier::new(secret);
-        verifier.seen.insert("expired".to_owned(), now.saturating_sub(301));
+        verifier
+            .seen
+            .insert("expired".to_owned(), now.saturating_sub(301));
 
         let invalid = Webhook {
             payload: b"body",
@@ -575,12 +577,14 @@ mod tests {
 
         let nonce = "valid";
         let signature = sign(secret, b"body", now, nonce);
-        assert!(verifier.verify(&Webhook {
-            payload: b"body",
-            signature: &signature,
-            timestamp: now,
-            nonce,
-        }).is_ok());
+        assert!(verifier
+            .verify(&Webhook {
+                payload: b"body",
+                signature: &signature,
+                timestamp: now,
+                nonce,
+            })
+            .is_ok());
         assert!(!verifier.seen.contains_key("expired"));
     }
 

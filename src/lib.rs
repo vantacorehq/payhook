@@ -90,7 +90,6 @@ impl Verifier {
             return Err(VerifyError::PayloadTooLarge);
         }
         let now = now_secs();
-        self.gc(now);
         if wh.timestamp.saturating_add(self.window_secs) < now
             || wh.timestamp > now.saturating_add(60)
         {
@@ -108,6 +107,10 @@ impl Verifier {
         if mac.verify_slice(&expected).is_err() {
             return Err(VerifyError::BadSignature);
         }
+
+        // Only authenticated requests pay the O(n) replay-cache collection
+        // cost. Invalid traffic must not be able to force a full cache scan.
+        self.gc(now);
 
         // Check replay state only after authentication; otherwise an invalid
         // request can probe whether a nonce has already been used.
@@ -266,7 +269,10 @@ impl RetryQueue {
                 payload,
             });
         }
-        let new_total = match self.queued_bytes.checked_add(payload.len()) {
+        // Account for retained allocation, not only logical payload length:
+        // callers can pass a short Vec with a very large reserved capacity.
+        let retained_bytes = payload.capacity();
+        let new_total = match self.queued_bytes.checked_add(retained_bytes) {
             Some(total) => total,
             None => {
                 return Err(QueueInsertError {
@@ -291,7 +297,7 @@ impl RetryQueue {
         let now = now_secs();
         let due = self.items.iter().position(|item| item.next_at <= now)?;
         let item = self.items.remove(due)?;
-        self.queued_bytes = self.queued_bytes.saturating_sub(item.payload.len());
+        self.queued_bytes = self.queued_bytes.saturating_sub(item.payload.capacity());
         Some(item.payload)
     }
 
@@ -552,6 +558,33 @@ mod tests {
     }
 
     #[test]
+    fn invalid_signatures_do_not_trigger_replay_cache_collection() {
+        let secret = b"testsecret0123456789abcdef01234567";
+        let now = now_secs();
+        let mut verifier = Verifier::new(secret);
+        verifier.seen.insert("expired".to_owned(), now.saturating_sub(301));
+
+        let invalid = Webhook {
+            payload: b"body",
+            signature: &"0".repeat(64),
+            timestamp: now,
+            nonce: "invalid",
+        };
+        assert_eq!(verifier.verify(&invalid), Err(VerifyError::BadSignature));
+        assert!(verifier.seen.contains_key("expired"));
+
+        let nonce = "valid";
+        let signature = sign(secret, b"body", now, nonce);
+        assert!(verifier.verify(&Webhook {
+            payload: b"body",
+            signature: &signature,
+            timestamp: now,
+            nonce,
+        }).is_ok());
+        assert!(!verifier.seen.contains_key("expired"));
+    }
+
+    #[test]
     fn replay_cache_has_a_hard_capacity() {
         let secret = b"testsecret0123456789abcdef01234567";
         let timestamp = now_secs();
@@ -627,6 +660,17 @@ mod tests {
             }),
             Err(VerifyError::MissingFields)
         );
+    }
+
+    #[test]
+    fn retry_queue_accounts_for_vec_capacity_not_only_length() {
+        let mut queue = RetryQueue::with_total_limit(3, 10, 8, 8);
+        let mut payload = Vec::with_capacity(16);
+        payload.push(b'x');
+        let error = queue.enqueue(payload).unwrap_err();
+        assert_eq!(error.reason(), QueueError::ByteCapacityExceeded);
+        assert_eq!(error.payload_len(), 1);
+        assert_eq!(queue.queued_bytes(), 0);
     }
 
     #[test]
